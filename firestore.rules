@@ -38,9 +38,8 @@ service cloud.firestore {
     }
     
     // Allow test collection for testing/debugging (top-level)
-    // This allows creating test documents without authentication for development
     match /testConnection/{document=**} {
-      allow read, write: if true; // Allow all access for testing
+      allow read, write: if isAuthenticated();
     }
     
     // Users collection - users can read/write their own data
@@ -131,10 +130,11 @@ service cloud.firestore {
     }
     
     // Invite code index (document id = invite code) - for join-by-code lookup
-    // Read: public. Writes use setData(merge: true) (create + update); rules must allow
+    // Read: signed in, one code at a time. Writes use setData(merge: true) (create + update); rules must allow
     // updates when the merged `hostId` still matches the signed-in user (not only the pre-merge resource).
     match /sessionInviteCodes/{inviteCode} {
-      allow read: if true;
+      // Look up one code at a time; listing every code would let anyone join any session.
+      allow get: if isAuthenticated();
       // Create, or idempotent re-publish: merged doc must name the caller as host (or shared simulator test id for dev).
       allow create: if (isAuthenticated() && request.resource.data.hostId == request.auth.uid)
                     || request.resource.data.hostId == 'simulator-test-user-shared';
@@ -155,11 +155,11 @@ service cloud.firestore {
     }
 
     // Public session invitations collection (for joining by code)
-    // Anyone can read (to join by code), but only authenticated users can write
+    // Only authenticated users can read (to join by code) or write
     // Users can only write invitations where they are the host
     match /sessionInvitations/{inviteCode} {
-      // Allow anyone to read (for joining by code)
-      allow read: if true;
+      // Allow signed-in users to read (for joining by code)
+      allow read: if isAuthenticated();
       
       // Allow authenticated users to write, but only if they're the host
       allow create: if isAuthenticated() && 
@@ -178,7 +178,7 @@ service cloud.firestore {
     // Live sessions collection (for public discovery and join-by-code)
     // Host can create/delete; host and participants can update (e.g. participant count when leaving)
     match /liveSessions/{sessionId} {
-      allow read: if true;
+      allow read: if isAuthenticated();
       allow create: if (isAuthenticated() && request.resource.data.hostId == request.auth.uid)
                     || request.resource.data.hostId == 'simulator-test-user-shared';
       allow update: if isAuthenticated();
@@ -188,8 +188,8 @@ service cloud.firestore {
     
     // Public sessions collection (for cross-user session lookups - legacy)
     match /publicSessions/{sessionId} {
-      // Allow anyone to read (for joining sessions)
-      allow read: if true;
+      // Allow signed-in users to read (for joining sessions)
+      allow read: if isAuthenticated();
       
       // Allow authenticated users to create sessions where they are the host
       allow create: if isAuthenticated() && 
@@ -207,16 +207,16 @@ service cloud.firestore {
     
     // Sessions collection (for chat messages and participants)
     match /sessions/{sessionId} {
-      // Allow anyone to read session metadata (for joining)
-      allow read: if true;
+      // Allow signed-in users to read session metadata (for joining)
+      allow read: if isAuthenticated();
       
       // Only authenticated users can write session metadata
       allow write: if isAuthenticated();
       
       // Chat messages subcollection
       match /messages/{messageId} {
-        // Allow anyone in the session to read messages
-        allow read: if true;
+        // Allow signed-in users to read messages
+        allow read: if isAuthenticated();
         
         // Allow authenticated users to create messages (userId must be self)
         allow create: if isAuthenticated() && 
@@ -232,8 +232,8 @@ service cloud.firestore {
       
       // Participants subcollection (presence, mute state for live stream)
       match /participants/{participantId} {
-        // Allow anyone to read participants (to see who's in the session; participants listen for host mute)
-        allow read: if true;
+        // Allow signed-in users to read participants (to see who's in the session; participants listen for host mute)
+        allow read: if isAuthenticated();
         
         // Allow authenticated users to create their own participant entry
         allow create: if isAuthenticated() && 
@@ -252,14 +252,14 @@ service cloud.firestore {
       
       // Presentation state (Bible study / shared content) - host writes, everyone reads
       match /presentation/{docId} {
-        allow read: if true;
+        allow read: if isAuthenticated();
         allow write: if isAuthenticated();
       }
       
       // Live session UI controls (e.g. broadcast "open floor" for co-presenting).
       // App path: sessions/{sessionId}/liveControls/state — fields: broadcastOpenFloor (bool), updatedAt (timestamp).
       match /liveControls/{docId} {
-        allow read: if true;
+        allow read: if isAuthenticated();
         allow create, update: if isAuthenticated() &&
           get(/databases/$(database)/documents/sessions/$(sessionId)).data.hostId == request.auth.uid;
         allow delete: if isAuthenticated() &&
@@ -273,9 +273,9 @@ service cloud.firestore {
     }
     
     // User search profiles - for Faith Friends in-app search (prefix search by name)
-    // Read allowed for all (including simulator/macOS demo) - display names are for discovery
+    // Signed-in users only: these profiles can hold names and email addresses
     match /userSearchProfiles/{userId} {
-      allow read: if true;
+      allow read: if isAuthenticated();
       allow create, update, delete: if isOwner(userId) || isTestUser(userId);
     }
 
@@ -283,7 +283,7 @@ service cloud.firestore {
     // Same simulator pattern as sessionInviteCodes/liveSessions: no auth token in simulator demo,
     // but app uses userId simulator-test-user-shared (see FirebaseSyncService.getCurrentUserId).
     match /friendCodes/{code} {
-      allow read: if true;
+      allow get: if isAuthenticated();
       allow create: if (isAuthenticated() && request.resource.data.userId == request.auth.uid)
                     || request.resource.data.userId == 'simulator-test-user-shared';
       allow update, delete: if (isAuthenticated() && resource.data.userId == request.auth.uid)
@@ -321,7 +321,7 @@ service cloud.firestore {
     
     // HLS / broadcast live chat (LiveStreamChatService) — path: liveStreamChats/{sessionId}/messages
     match /liveStreamChats/{sessionId}/messages/{messageId} {
-      allow read: if true;
+      allow read: if isAuthenticated();
       allow create: if isAuthenticated() &&
         request.resource.data.userId == request.auth.uid &&
         request.resource.data.keys().hasAll([

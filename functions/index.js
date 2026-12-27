@@ -4,7 +4,7 @@
  * getAdMobEarnings: admin-only callable (Firebase Auth custom claim admin:true).
  */
 
-const functions = require("firebase-functions");
+const functions = require("firebase-functions/v1");
 const admin = require("firebase-admin");
 const { GoogleAuth } = require("google-auth-library");
 const { RtcTokenBuilder, RtcRole } = require("agora-token");
